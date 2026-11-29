@@ -14,7 +14,7 @@ import time
 
 import httpx
 
-from . import db, repo
+from . import db, remote_actions, repo
 from . import telemetry as tm
 
 EDGE_DIR = os.environ.get("EDGE_DIR", "/edge")
@@ -27,6 +27,7 @@ ACTIONS = {
     "restart_service": "Restart {service} (all instances, rolling)",
     "restart_instance": "Restart instance {instance} of {service}",
     "block_ip": "Block source IP {ip} at the edge firewall",
+    "start_container": "Start container {container} on {host}",
     "manual": "No automated action - manual investigation",
 }
 
@@ -136,6 +137,40 @@ def callers_of(service: str, edges: list[dict]) -> list[str]:
     return sorted({e["from"] for e in edges if e["to"] == service})
 
 
+AGENT_FRESH_S = 120    # the agent on a connected server reports every minute
+ORDER_WAIT_S = 75      # it asks for orders every 15 s; give it a few chances
+
+
+def _ts(v) -> float | None:
+    if v is None:
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    try:
+        return v.timestamp()
+    except AttributeError:
+        import datetime as dt
+        return dt.datetime.fromisoformat(str(v)).timestamp()
+
+
+async def _remote_state(host: str, container: str, service: str) -> tuple[list[dict], str]:
+    """Checks for a container on a connected server, and the order that would fix it (start or restart)."""
+    checks = []
+    h = repo.host(host) or {}
+    seen = _ts(h.get("last_inventory_at"))
+    age = time.time() - seen if seen else None
+    checks.append(_check(f"agent on {host} is reporting", age is not None and age < AGENT_FRESH_S,
+                         f"last report {round(age)} s ago" if age is not None else "never reported"))
+    known = any(i.get("host") == host and i.get("container") == container
+                for i in (repo.service(service) or {}).get("instances") or [])
+    checks.append(_check(f"container {container} runs on {host}", known,
+                         "reported by the agent there" if known else "that machine never reported it"))
+    cpu = await tm.prom_value(tm.container_expr(host, container, "cpu"))
+    verb = "restart" if cpu is not None else "start"
+    checks.append(_check("current state read", True, "running, will restart" if cpu is not None else "not running, will start"))
+    return checks, verb
+
+
 # ---------------- dry run ----------------
 async def dry_run(action: dict, edges: list[dict] | None = None) -> dict:
     t, p = action["type"], action.get("params", {})
@@ -186,6 +221,13 @@ async def dry_run(action: dict, edges: list[dict] | None = None) -> dict:
                           + ("Single instance: callers " + (", ".join(callers_of(svc, edges)) or "-")
                              + " see ~5 s of errors." if len(targets) == 1 else "At least one instance stays up."))
             changes += [f"docker restart {n}" for n in targets]
+        elif t == "start_container":
+            host, c = p["host"], p["container"]
+            more, verb = await _remote_state(host, c, p.get("service") or c)
+            checks += more
+            changes.append(f"docker {verb} {c} on {host}, run by the RadarOps agent there")
+            impact = (f"Only {c} on {host} changes. The agent there runs it within about 15 s and reports back; "
+                      "nothing else on that machine is touched.")
         elif t == "block_ip":
             ip = p["ip"]
             try:
@@ -241,6 +283,17 @@ async def execute(action: dict, incident_id: int, approver: str) -> dict:
             if len(names) > 1:
                 await asyncio.sleep(8)  # rolling: let the instance come back before the next one
         return {"ok": True, "detail": f"restarted {', '.join(names)}"}
+    if t == "start_container":
+        host, c = p["host"], p["container"]
+        verb = "restart" if await tm.prom_value(tm.container_expr(host, c, "cpu")) is not None else "start"
+        oid = remote_actions.order(host, verb, c)
+        deadline = time.time() + ORDER_WAIT_S
+        while time.time() < deadline:
+            res = remote_actions.result(oid)
+            if res:
+                return {"ok": res["ok"], "detail": f"agent on {host}: docker {verb} {c} -> " + (res["output"] or ("done" if res["ok"] else "failed"))}
+            await asyncio.sleep(1)
+        return {"ok": False, "detail": f"the agent on {host} did not answer within {ORDER_WAIT_S} s (is it the new agent?)"}
     if t == "block_ip":
         with open(os.path.join(EDGE_DIR, "blocklist.dryrun.conf")) as f:
             staged = f.read()

@@ -2,7 +2,7 @@
 import asyncio
 from fastapi import APIRouter, Response
 
-from .. import agent, db, health, inventory, remote, repo
+from .. import agent, db, health, inventory, remote, remote_actions, repo
 from .. import telemetry as tm
 from .. import detector
 from ..detector import PLATFORM_HOST
@@ -59,6 +59,17 @@ async def post_inventory(name: str, body: Inventory):
         _PENDING_SCAN.discard(name)
         out["netscan"] = True
     return out
+
+
+@router.get("/{name}/orders", summary="Agent: fixes approved for this machine (docker start or restart of one container)")
+async def take_orders(name: str):
+    return {"orders": remote_actions.take(name)}
+
+
+@router.post("/{name}/orders", status_code=204, summary="Agent: what happened to the orders it ran")
+async def report_orders(name: str, body: dict):
+    remote_actions.record(name, body.get("results") or [])
+    return Response(status_code=204)
 
 
 # Hosts the operator asked to sweep once, cleared when the agent next reports (so it sweeps exactly once).

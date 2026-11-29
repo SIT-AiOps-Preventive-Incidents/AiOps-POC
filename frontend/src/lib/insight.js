@@ -52,3 +52,12 @@ export function speedVitals(kpi) {
     { key: "fix", seconds: kpi?.fix_s ?? null },
   ];
 }
+
+// Every fix the AI tried, with its dry run: what passed, and for what failed, which check and why.
+export function triedOptions(cands) {
+  return (cands || []).map((c) => {
+    const dr = c.dry_run || {};
+    const bad = (dr.checks || []).filter((x) => !x.ok);
+    return { id: c.id, label: c.label, type: c.type, ok: !!dr.ok, why: bad.map((x) => (x.detail ? `${x.name}: ${x.detail}` : x.name)).join("; ") };
+  });
+}

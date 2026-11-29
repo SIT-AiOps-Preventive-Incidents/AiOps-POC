@@ -113,6 +113,7 @@ RULES: list[tuple[tuple[str, ...] | str, str, str]] = [
     # agents on monitored machines
     (("PUT",), r"/api/v1/hosts/[^/]+", MACHINE),
     (("POST",), r"/api/v1/hosts/[^/]+/(inventory|uninstalled)", MACHINE),
+    (("GET", "POST"), r"/api/v1/hosts/[^/]+/orders", MACHINE),
     (("GET",), r"/api/v1/health", MACHINE),
     (("POST",), r"/api/hosts/register", MACHINE),
     # your own session

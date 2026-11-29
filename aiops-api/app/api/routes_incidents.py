@@ -51,12 +51,12 @@ async def reanalyze(iid: int):
     return {"incident_id": iid, "status": "open"}
 
 
-async def _verify(iid: int, approval_id: int):
+async def _verify(iid: int, approval_id: int, attempts: int = 5, wait_first: float | None = None):
     """Re-check the signal after the fix; the 1-minute rate window needs a few chances to come back clean."""
-    await asyncio.sleep(db.fsetting("verify_after_s"))
+    await asyncio.sleep(db.fsetting("verify_after_s") if wait_first is None else wait_first)
     inc = repo.incident(iid)
-    ok, attempts = False, 0
-    for attempts in range(1, 6):
+    ok, n = False, attempts
+    for attempts in range(1, n + 1):
         ok = await detector.is_healthy(inc)
         if ok:
             break
@@ -104,19 +104,39 @@ async def decide(iid: int, body: ApprovalIn, request: Request):
                        details={"failed_checks": failed, "dry_run_id": pre_id})
     approval_id = repo.record_approval(iid, cand["id"], "approved", approver, inc["owner"], body.comment, pre_id)
     repo.set_incident(iid, status="remediating")
+    if cand["type"] == "start_container":
+        # the agent on that server picks the order up within ~15 s; do not keep the Approve button waiting for it
+        asyncio.create_task(_run_remote(iid, approval_id, action, approver))
+        return _get(iid)
     try:
         res = await remediation.execute(action, iid, approver)
     except Exception as e:
         res = {"ok": False, "detail": f"{type(e).__name__}: {e}"}
     repo.record_execution(approval_id, res["ok"], res["detail"])
     if cand["type"] == "manual":
-        repo.set_incident(iid, status="resolved", resolved_at=time.time())
+        # a person fixes it: verified only once the signal is back to normal, checked for about 10 minutes
+        repo.set_incident(iid, status="verifying")
+        asyncio.create_task(_verify(iid, approval_id, attempts=30, wait_first=20))
     elif res["ok"]:
         repo.set_incident(iid, status="verifying")
         asyncio.create_task(_verify(iid, approval_id))
     else:
         repo.set_incident(iid, status="remediation_failed")
     return _get(iid)
+
+
+async def _run_remote(iid: int, approval_id: int, action: dict, approver: str):
+    try:
+        res = await remediation.execute(action, iid, approver)
+    except Exception as e:
+        res = {"ok": False, "detail": f"{type(e).__name__}: {e}"}
+    repo.record_execution(approval_id, res["ok"], res["detail"])
+    if res["ok"]:
+        repo.set_incident(iid, status="verifying")
+        await _verify(iid, approval_id, wait_first=20)
+    else:
+        repo.set_incident(iid, status="remediation_failed")
+        await notify.send(iid, "remediation_failed")
 
 
 @router.put("/{iid}/feedback", summary="Rate the analysis (Improve Score)")
