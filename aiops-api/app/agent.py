@@ -136,13 +136,16 @@ def silent_services(before: dict[str, float], now: dict[str, float], exclude: se
     return sorted(out, key=lambda x: x["per_min_now"] / max(x["per_min_before"], 1e-9))
 
 
-async def t_findSilentServices(service: str):
+async def t_findSilentServices(service: str, among: list[str] | None = None):
+    """`among`: only these may be the cause (a website check depends only on the apps behind its address)."""
     def by_svc(rows):
         return {r["metric"].get("service_name"): float(r["value"][1]) for r in rows if r["metric"].get("service_name")}
     # its busiest 5 minutes in the hour before: a service replayed or deployed recently still counts as "was answering"
     before = by_svc(await tm.prom(f"max_over_time(sum by (service_name) (rate({tm.CALLS}{{{tm.SRV}}}[5m]))[60m:1m] offset 5m)"))
     now = by_svc(await tm.prom(f"sum by (service_name) (rate({tm.CALLS}{{{tm.SRV}}}[5m]))"))
     known = {r["service_name"] for r in repo.list_services(("service",))}
+    if among is not None:
+        known &= set(among)
     return {"silent": silent_services({k: v for k, v in before.items() if k in known}, now, {service})}
 
 
@@ -345,8 +348,11 @@ async def play_service_error(run: Run, sig: dict) -> tuple[dict, list]:
         if callee:
             unanswered = [u] + [x for x in unanswered if x is not u]
             break
+    ent_row = repo.service(ent) or {}
+    among = [svc for svc, _ in apps_behind_check(ent_row)] if ent_row.get("instrumentation") == "check" else None
     if callee or origin == ent:   # is the callee (or anything it depends on) silent right now?
-        silent = (await run.tool("findSilentServices", service=ent)).get("silent") or []
+        args = {"service": ent} if among is None else {"service": ent, "among": among}
+        silent = (await run.tool("findSilentServices", **args)).get("silent") or []
         if callee and any(x["service"] == callee for x in silent):
             silent = [x for x in silent if x["service"] == callee] + [x for x in silent if x["service"] != callee]
     if callee:
@@ -490,24 +496,33 @@ def host_for_address(addr: str, hosts: list[dict], links: list[dict]) -> str | N
     return None
 
 
+def _host_behind(check: dict) -> str | None:
+    from urllib.parse import urlsplit
+    host = host_for_address(urlsplit(check.get("entry_url") or "").hostname or "", repo.list_hosts(), repo.ssh_links())
+    return None if host == PLATFORM_HOST else host
+
+
+def apps_behind_check(check: dict) -> list[tuple[str, str]]:
+    """(service, container) of the traced apps on the connected server a website check points at. These are the only
+    apps that check depends on: another app going quiet elsewhere (nobody browsing it) is not its cause."""
+    host = _host_behind(check)
+    if not host:
+        return []
+    return [(s["service_name"], i["container"]) for s in repo.list_services(("service",))
+            if s.get("kind") == "service" and s.get("instrumentation") != "check"
+            for i in s.get("instances") or [] if i.get("host") == host and i.get("container")]
+
+
 async def fixes_behind_check(check: dict, limit: int = 2) -> list[dict]:
     """An outside check failed: bring back the app on the server behind its address. A container that stopped sending
     comes first. Right after it stops its last numbers linger (up to 45 s), so the busiest traced app there is
     proposed too; the dry run then says restart, and docker restart also starts a stopped container."""
-    from urllib.parse import urlsplit
-    host = host_for_address(urlsplit(check.get("entry_url") or "").hostname or "", repo.list_hosts(), repo.ssh_links())
-    if not host or host == PLATFORM_HOST:
-        return []
+    host = _host_behind(check)
     ranked = []
-    for s in repo.list_services(("service",)):
-        if s.get("kind") != "service" or s.get("instrumentation") == "check":
-            continue
-        for i in s.get("instances") or []:
-            if i.get("host") != host or not i.get("container"):
-                continue
-            stopped = await tm.prom_value(tm.container_expr(host, i["container"], "cpu")) is None
-            rps = await tm.prom_value(tm.svc_expr(s["service_name"], "rps", "1h")) or 0.0
-            ranked.append((not stopped, -rps, s["service_name"], i["container"]))
+    for svc, c in apps_behind_check(check):
+        stopped = await tm.prom_value(tm.container_expr(host, c, "cpu")) is None
+        rps = await tm.prom_value(tm.svc_expr(svc, "rps", "1h")) or 0.0
+        ranked.append((not stopped, -rps, svc, c))
     ranked.sort()
     return [{"type": "start_container", "params": {"service": svc, "host": host, "container": c}}
             for _, _, svc, c in ranked[:limit]]
