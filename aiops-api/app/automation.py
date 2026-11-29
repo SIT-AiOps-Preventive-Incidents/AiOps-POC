@@ -17,7 +17,7 @@ from __future__ import annotations
 import fnmatch
 import re
 
-KINDS = ["error_rate", "latency", "traffic_drop", "host_cpu", "host_mem", "host_disk", "host_down", "auth_bruteforce",
+KINDS = ["error_rate", "latency", "traffic_drop", "host_cpu", "host_mem", "host_disk", "host_down", "auth_bruteforce", "suricata_alert",
          "log_errors", "container_cpu", "container_mem", "container_down"]
 SEVERITY = {"minor": 1, "major": 2, "critical": 3}
 FIX_TYPES = ["rollback_deployment", "restart_service", "restart_instance", "block_ip", "manual"]

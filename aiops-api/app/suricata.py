@@ -6,6 +6,7 @@ from . import telemetry as tm
 from .netdisco import service as netdisco
 
 LOGIN_BURST_SID = 1000001
+MAIN_LOGIN_BURST_SID = 1000002
 SHOP_BACKENDS = {"inventory", "payment"}
 
 
@@ -13,6 +14,30 @@ async def events(sensor: str, kind: str, minutes: int, limit: int, filters: str 
     selector = f'{{service_name="suricata",service_namespace="{sensor}"}}'
     query = f'| json event_type="event_type"{filters} | event_type = "{kind}" | __error__ = ""'
     return tm.parse_json_lines(await tm.loki_logs(selector, minutes=minutes, limit=limit, line_filter=query))
+
+
+async def main_alerts(minutes: int = 2) -> list[dict]:
+    rows = await events("main", "alert", minutes, 20,
+                        f', sid="alert.signature_id" | sid = "{MAIN_LOGIN_BURST_SID}"')
+    alerts = []
+    for row in rows:
+        alert = row.get("alert")
+        flow_id = row.get("flow_id")
+        if not isinstance(alert, dict) or alert.get("signature_id") != MAIN_LOGIN_BURST_SID or type(flow_id) is not int:
+            continue
+        # The rule matches a full HTTP transaction, so EVE can report the response direction.
+        if row.get("dest_port") == 8080:
+            peer = row.get("src_ip")
+        elif row.get("src_port") == 8080:
+            peer = row.get("dest_ip")
+        else:
+            continue
+        try:
+            wire_peer = str(ip_address(peer))
+        except ValueError:
+            continue
+        alerts.append({"ts": row["ts"], "wire_peer": wire_peer, "flow_id": str(flow_id)})
+    return alerts
 
 
 def _tcp_sample(event: dict) -> dict | None:

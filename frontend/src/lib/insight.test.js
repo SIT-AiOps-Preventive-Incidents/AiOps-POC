@@ -30,6 +30,8 @@ test("each evidence line is tagged with the data it came from", () => {
   assert.equal(evidenceSource("No deployment of frontend in the last 60 minutes"), "Deploys");
   assert.equal(evidenceSource("link core-1:eth2 is down, BGP peer lost"), "Network");
   assert.equal(evidenceSource("Suricata saw a login burst. The application logs identify failed logins."), "Suricata");
+  assert.equal(evidenceSource("Suricata matched repeated HTTP 401 or 429 responses to password sign-ins."), "Suricata");
+  assert.equal(evidenceSource("suricata-smoke-otel's container suricata-smoke-otel on cp26pt1 stopped reporting while the server's other containers still do: it is not running."), "Metrics");
   assert.equal(evidenceSource("This machine is observe-only"), null);
 });
 

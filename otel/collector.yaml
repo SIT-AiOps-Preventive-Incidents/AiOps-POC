@@ -23,7 +23,7 @@ receivers:
         field: resource["device.type"]
         value: load-balancer
   filelog/suricata:
-    include: [/var/log/suricata-edge/eve.json, /var/log/suricata-checkout/eve.json]
+    include: [/var/log/suricata-edge/eve.json, /var/log/suricata-checkout/eve.json, /var/log/suricata-main/eve.json]
     include_file_path: true
     start_at: end
     operators:
@@ -39,7 +39,7 @@ receivers:
         field: attributes.eve
       - type: regex_parser
         parse_from: attributes["log.file.path"]
-        regex: '^/var/log/suricata-(?P<sensor>edge|checkout)/eve\.json$'
+        regex: '^/var/log/suricata-(?P<sensor>edge|checkout|main)/eve\.json$'
       - type: move
         from: attributes.sensor
         to: resource["service.namespace"]
@@ -54,6 +54,12 @@ receivers:
 processors:
   memory_limiter: {check_interval: 2s, limit_mib: 300}
   batch: {timeout: 2s}
+  # Reserve the Suricata service name for the local EVE files.
+  filter/suricata_source:
+    error_mode: ignore
+    logs:
+      log_record:
+        - 'resource.attributes["service.name"] == "suricata"'
   # the log counts arrive as per-batch deltas; Prometheus needs running totals to take a rate
   deltatocumulative: {}
 
@@ -116,7 +122,7 @@ service:
       exporters: [prometheus/push]
     logs:
       receivers: [otlp, filelog/firewall, filelog/lb]
-      processors: [memory_limiter, batch]
+      processors: [memory_limiter, filter/suricata_source, batch]
       exporters: [otlphttp/loki, count/logs]
     logs/suricata:
       receivers: [filelog/suricata]

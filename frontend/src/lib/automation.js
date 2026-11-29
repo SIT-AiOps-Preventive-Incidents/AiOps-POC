@@ -3,7 +3,7 @@
 
 export const KIND_LABEL = {
   error_rate: "failure rate", latency: "slow responses", traffic_drop: "traffic drop", host_cpu: "host CPU",
-  host_mem: "host memory", host_disk: "host disk", host_down: "host down", auth_bruteforce: "login attacks",
+  host_mem: "host memory", host_disk: "host disk", host_down: "host down", auth_bruteforce: "login attacks", suricata_alert: "Suricata login alerts",
   log_errors: "error logs", container_cpu: "container CPU", container_mem: "container memory", container_down: "container down",
 };
 export const FIX_LABEL = {

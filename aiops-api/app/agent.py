@@ -41,7 +41,7 @@ SKILLS = {
         "description": "Any app, traced or not: error-log bursts, its container's CPU/memory or the container stopping.",
         "tools": ["searchLogs", "getContainerStats", "getHostMetrics", "searchTraces", "getDeployHistory"]},
     "security-auth-analysis": {
-        "category": "Security", "name": "Security / authentication analysis", "kinds": ["auth_bruteforce"],
+        "category": "Security", "name": "Security / authentication analysis", "kinds": ["auth_bruteforce", "suricata_alert"],
         "description": "Suspicious authentication activity: firewall + app logs, failed-login bursts, source IP concentration.",
         "tools": ["searchFirewallLogs", "searchLogs", "getTopSourceIPs", "getMetric", "getSuricataEvidence"]},
 }
@@ -49,6 +49,7 @@ SKILLS = {
 KIND_LABEL = {"error_rate": "Failure rate increase", "latency": "Response time degradation",
               "host_cpu": "CPU saturation", "host_mem": "Memory saturation", "host_disk": "Low disk space",
               "host_down": "Host unavailable", "auth_bruteforce": "Suspicious login activity",
+              "suricata_alert": "Suricata detected a password login burst",
               "traffic_drop": "Traffic dropped", "log_errors": "Error logs increase",
               "container_cpu": "Container CPU saturation", "container_mem": "Container memory saturation",
               "container_down": "Container stopped"}
@@ -503,6 +504,10 @@ async def play_workload(run: Run, sig: dict) -> tuple[dict, list]:
 
 async def play_security(run: Run, sig: dict) -> tuple[dict, list]:
     ent = sig["entity"]
+    if sig["kind"] == "suricata_alert":
+        alerts = sig["suricata_alerts"]
+        run.step("analysis", "Correlated the Suricata alerts captured at detection", alerts=alerts)
+        return {"service": ent, "suricata_alerts": alerts, "evidence_confidence": 0.85}, [{"type": "manual", "params": {}}]
     fw = await run.tool("searchFirewallLogs", minutes=5, path="/api/login")
     logs = await run.tool("searchLogs", service=ent, levels="", contains="failed login", minutes=5)
     ips = await run.tool("getTopSourceIPs", service=ent)
@@ -640,6 +645,10 @@ def findings(kind: str, facts: dict) -> list[str]:
         out.append("Recent deployments of " + o + ": " + (", ".join(
             f"v{d['version']} at {_hhmm(d['ts'])}" for d in f.get("recent_deploys", [])) or "none in the last 60 minutes") + ".")
         out += _container_line(o, f.get("origin_container"))
+    elif kind == "suricata_alert":
+        for alert in f["suricata_alerts"][:5]:
+            out.append(f"Suricata matched repeated HTTP 401 or 429 responses to password sign-ins at {_hhmm(alert['ts'])}. "
+                       f"The observed network peer was {alert['wire_peer']} (flow {alert['flow_id']}).")
     elif kind == "auth_bruteforce":
         ips = f.get("top_source_ips") or []
         out.append(f"{f.get('failed_logins_5m')} failed logins on {f['service']} in the last 5 minutes.")
@@ -685,6 +694,12 @@ def findings(kind: str, facts: dict) -> list[str]:
 
 def fallback_text(kind: str, facts: dict, action: dict) -> dict:
     a = remediation.label(action)
+    if kind == "suricata_alert":
+        return {"root_cause": "Repeated password sign-ins to aiops-api were rejected or rate-limited.",
+                "summary": " ".join(findings(kind, facts)),
+                "runbook": ["Review sign-in failures in the application audit log",
+                            "Correlate the matching times with the ingress proxy logs",
+                            "Confirm the login request rate returns to normal"]}
     if kind == "error_rate":
         packet_evidence = facts.get("suricata", {})
         if link := packet_evidence.get("link"):
@@ -773,6 +788,10 @@ def grounding_problems(kind: str, facts: dict, action: dict, rc: str) -> tuple[l
 
 async def summarize(inc: dict, skill: str, facts: dict, action: dict, run: Run, extra: list[str] = (),
                     instructions: str = "") -> dict:
+    if inc["kind"] == "suricata_alert":
+        run.step("analysis", "Summarized the Suricata rule match")
+        return {**fallback_text(inc["kind"], facts, action), "confidence": facts["evidence_confidence"],
+                "llm_ok": 0, "model": "suricata-rule"}
     system = ("You are a senior DevOps/SRE engineer writing an incident root cause analysis for the on-call team. "
               "Base every statement ONLY on the findings. The remediation has NOT been executed yet. Reply with JSON only.")
     lessons_txt = "\n".join(f"- {l}" for l in lessons(skill)) or "- none"

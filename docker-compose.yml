@@ -26,6 +26,7 @@ services:
       - edge-logs:/var/log/edge:ro
       - suricata-edge-logs:/var/log/suricata-edge:ro
       - suricata-checkout-logs:/var/log/suricata-checkout:ro
+      - suricata-main-logs:/var/log/suricata-main:ro
     ports: ["4317:4317", "4318:4318"]
     restart: unless-stopped
     mem_limit: 384m
@@ -186,6 +187,17 @@ services:
     networks: [aiops]
     depends_on: [frontend-a, frontend-b]
 
+  suricata-main:
+    <<: *suricata
+    profiles: [suricata-main]
+    network_mode: service:aiops-api
+    depends_on:
+      aiops-api: {condition: service_started, restart: true}
+    command: ["-c", "/aiops/suricata.yaml", "--pcap=any", "tcp port 8080"]
+    volumes:
+      - ./suricata:/aiops:ro
+      - suricata-main-logs:/var/log/suricata
+
   suricata-edge:
     <<: *suricata
     network_mode: service:edge-fw
@@ -266,6 +278,7 @@ volumes:
   edge-logs:
   suricata-edge-logs:
   suricata-checkout-logs:
+  suricata-main-logs:
   ollama:
     external: true
 

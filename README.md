@@ -39,6 +39,21 @@ Connect a computer: `curl -fsSL http://<host>:8080/install/agent.sh | AIOPS_HOST
 `./scripts_e2e.sh <bad_deploy|slow_db|cpu_hog|brute_force|instance_fault>` or the Chaos page in the UI.
 `curl -XPOST localhost:8080/api/chaos/reset` clears injected faults and the firewall deny list.
 
+## Suricata on the main web app
+
+The `suricata-main` profile observes connections to `aiops-api:8080`, including HTTP forwarded by the HTTPS proxy. The login rule matches repeated rejected or rate-limited password sign-ins. A match creates an incident assigned to Security with the rule finding and flow ID in **Incidents → Evidence**. The observed peer may be the reverse proxy. The runbook sends the operator to the application and proxy audit logs for attribution.
+
+On the VM, run these commands from the deployed revision during an API and Collector restart window.
+
+```bash
+docker compose --profile suricata-main config --quiet
+docker compose build aiops-api
+docker compose up -d --no-deps otel-collector aiops-api
+docker compose --profile suricata-main up -d --no-deps suricata-main
+```
+
+This profile works with the existing dataset selection. In Grafana Explore, query `{service_name="suricata",service_namespace="main"} | json` to check for live `stats`, `flow`, and `alert` events. The main sensor observes live HTTP, while AnoMod continues to replay recorded traces and application logs.
+
 ## Suricata network evidence
 
 Enable the optional passive sensors for the shop on a Linux Docker Engine host.
