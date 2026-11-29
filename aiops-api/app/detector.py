@@ -62,17 +62,26 @@ async def history(expr: str, end: float, minutes: int, step: int = 300) -> list[
     return pts
 
 
-def _incident_windows(key: str) -> list[tuple[float, float]]:
+OPEN_INCIDENT_MAX_S = 3600   # an incident nobody closed hides at most its first hour from learning
+
+
+def incident_windows(incidents: list[dict], metric: str, entity: str, now: float) -> list[tuple[float, float]]:
     """Periods to leave out of learning. A service incident disturbs the whole request path, so every service
-    skips every service incident; a host skips only its own."""
-    metric, entity = key.split("|", 1)
+    skips every service incident; a host skips only its own. An incident left open hides only its first hour:
+    without that cap, one open incident from weeks ago hid all history and every service stayed in learning."""
     host_metric = metric in ("cpu", "mem", "disk")
     out = []
-    for i in repo.list_incidents(limit=500):
+    for i in incidents:
         mine = i["entity"] == entity if host_metric else i["entity_type"] == "service"
         if mine:
-            out.append((i["detected_at"] - 900, (i.get("resolved_at") or time.time()) + 300))
+            end = i.get("resolved_at") or min(now, i["detected_at"] + OPEN_INCIDENT_MAX_S)
+            out.append((i["detected_at"] - 900, end + 300))
     return out
+
+
+def _incident_windows(key: str) -> list[tuple[float, float]]:
+    metric, entity = key.split("|", 1)
+    return incident_windows(repo.list_incidents(limit=500), metric, entity, time.time())
 
 
 async def assess(key: str, metric: str, expr: str, value: float | None) -> dict:
