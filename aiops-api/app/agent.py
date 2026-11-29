@@ -402,8 +402,13 @@ async def play_service_error(run: Run, sig: dict) -> tuple[dict, list]:
             cands.append({"type": "rollback_deployment", "params": {
                 "service": origin, "to_version": good["version"], "to_commit": good["commit_hash"],
                 "from_version": suspect["version"], "from_commit": suspect["commit_hash"]}})
-    cands = await remote_container_fixes(origin) + cands   # a stopped container on a connected server comes first
-    cands.append({"type": "restart_service", "params": {"service": origin}})
+    origin_row = repo.service(origin) or {}
+    if origin_row.get("instrumentation") == "check":
+        # an outside check has no container of its own: the fix is the app on the server behind its address
+        cands = await fixes_behind_check(origin_row) + cands
+    else:
+        cands = await remote_container_fixes(origin) + cands   # a stopped container on a connected server comes first
+        cands.append({"type": "restart_service", "params": {"service": origin}})
     conf = 0.45 + (0.2 if origins else 0) + (0.25 if suspect or instance_specific or callee or silent else 0) + (0.1 if top_log else 0)
     facts["evidence_confidence"] = round(min(conf, 0.95), 2)
     return facts, cands
@@ -471,6 +476,41 @@ async def play_infra(run: Run, sig: dict) -> tuple[dict, list]:
     cands.append({"type": "manual", "params": {}})
     facts["evidence_confidence"] = 0.8 if len(cands) > 1 else 0.5
     return facts, cands
+
+
+def host_for_address(addr: str, hosts: list[dict], links: list[dict]) -> str | None:
+    """The connected server an address points at: its name, one of its IPs, or the address it was connected by."""
+    a = (addr or "").lower()
+    for l in links:
+        if (l.get("address") or "").lower() == a:
+            return l["host_name"]
+    for h in hosts:
+        if a in {h["name"].lower(), h["name"].replace("-", ".").lower()} | {ip.split("/")[0] for ip in h.get("ip_addresses") or []}:
+            return h["name"]
+    return None
+
+
+async def fixes_behind_check(check: dict, limit: int = 2) -> list[dict]:
+    """An outside check failed: bring back the app on the server behind its address. A container that stopped sending
+    comes first. Right after it stops its last numbers linger (up to 45 s), so the busiest traced app there is
+    proposed too; the dry run then says restart, and docker restart also starts a stopped container."""
+    from urllib.parse import urlsplit
+    host = host_for_address(urlsplit(check.get("entry_url") or "").hostname or "", repo.list_hosts(), repo.ssh_links())
+    if not host or host == PLATFORM_HOST:
+        return []
+    ranked = []
+    for s in repo.list_services(("service",)):
+        if s.get("kind") != "service" or s.get("instrumentation") == "check":
+            continue
+        for i in s.get("instances") or []:
+            if i.get("host") != host or not i.get("container"):
+                continue
+            stopped = await tm.prom_value(tm.container_expr(host, i["container"], "cpu")) is None
+            rps = await tm.prom_value(tm.svc_expr(s["service_name"], "rps", "1h")) or 0.0
+            ranked.append((not stopped, -rps, s["service_name"], i["container"]))
+    ranked.sort()
+    return [{"type": "start_container", "params": {"service": svc, "host": host, "container": c}}
+            for _, _, svc, c in ranked[:limit]]
 
 
 async def remote_container_fixes(service: str) -> list[dict]:
