@@ -42,9 +42,14 @@ async def prom_value(expr: str) -> float | None:
 
 async def prom_range(expr: str, minutes: int = 30, step: int = 30) -> list:
     end = time.time()
+    return await prom_range_at(expr, end - minutes * 60, end, step)
+
+
+async def prom_range_at(expr: str, start: float, end: float, step: int = 30) -> list:
+    """A range query between two moments; [] when Prometheus does not answer."""
     try:
         r = await _client.get(f"{PROM}/api/v1/query_range",
-                              params={"query": expr, "start": end - minutes * 60, "end": end, "step": step})
+                              params={"query": expr, "start": start, "end": end, "step": step})
         res = r.json().get("data", {}).get("result", [])
     except Exception:
         return []

@@ -46,7 +46,7 @@ services:
       - prom-data:/prometheus
     ports: ["127.0.0.1:9090:9090"]
     restart: unless-stopped
-    mem_limit: 512m
+    mem_limit: 1536m   # 512m was killed over and over by the detector's history queries once eBPF traces grew
     networks: [aiops]
 
   loki:
