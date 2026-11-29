@@ -8,8 +8,6 @@ const d = ref(null);
 const s = ref({});
 api.settings.get().then((r) => { d.value = r; s.value = { ...r.settings }; });
 // used only until a host or service has a few hours of history (see "What is normal" below)
-const FALLBACK = [["err_threshold", "Error rate", "0.05 = 5% of requests"], ["p95_threshold_ms", "Response time p95 (ms)"], ["cpu_threshold", "CPU %"],
-  ["mem_threshold", "Memory %"], ["disk_threshold", "Disk %"]];
 const SENSITIVITY = [{ value: "low", label: "Fewer alerts" }, { value: "normal", label: "Balanced" }, { value: "high", label: "Catch more" }];
 const SENS_HINT = { low: "Only clear breaks from normal. Quietest, may notice a slow problem later.",
   normal: "Recommended. Ignores everyday wobble, raises real changes.",
@@ -69,10 +67,7 @@ usePageFacts(() => d.value ? { [d.value.settings.auto_analyze === "1" ? "auto_in
     <UiCard class="mt" title="Always raised, whatever is normal">
       <ul class="always"><li v-for="a in ALWAYS" :key="a">{{ a }}</li></ul>
     </UiCard>
-    <UiDisclosure class="mt" title="Limits used while a new host or service is still being learned" meta="first few hours">
-      <p class="small muted">A metric needs about three hours of history before SIT-AIOPS knows its normal range. Until then these fixed limits apply.</p>
-      <div class="grid grid--2"><UiField v-for="[k, l, h] in FALLBACK" :key="k" v-model="s[k]" :label="l" :hint="h" /></div>
-    </UiDisclosure>
+    <p class="small muted mt-2">A newly connected host or service is judged against its own normal after its first half hour of data, with a wider margin at first. Until then only the limits above raise an incident.</p>
     <div class="section-label">Security and verification</div>
     <UiCard><div class="grid grid--2">
       <UiField v-model="s.auth_fail_per_min" label="Failed logins per minute" hint="raised as a password attack" />

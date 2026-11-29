@@ -21,7 +21,7 @@ def test_error_logs_need_volume_and_double_the_usual():
 
 def test_container_memory_safety_limit_applies_while_learning():
     assert baseline.judge("cmem", 98, None)["state"] == "high"
-    assert baseline.judge("ccpu", 60, None, fallback_limit=90)["state"] == "learning"
+    assert baseline.judge("ccpu", 160, None)["state"] == "learning"
 
 
 def test_container_query_targets_one_container_on_one_server():
