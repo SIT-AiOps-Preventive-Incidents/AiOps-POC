@@ -94,7 +94,7 @@ def config(host: str, containers: list[dict]) -> str:
                  "on_error": "send_quiet"},
             ]}
         logs.append(name)
-    receivers["docker_stats"] = {"endpoint": "unix:///var/run/docker.sock", "collection_interval": "30s",
+    receivers["docker_stats"] = {"endpoint": "unix:///var/run/docker.sock", "collection_interval": "10s",
                                  "api_version": "%DOCKER_API%",   # the agent fills in the server's own version
                                  "excluded_images": ["grafana/beyla*", "otel/opentelemetry-collector*"]}
     proc = ["memory_limiter", "resource/host", "batch"]
