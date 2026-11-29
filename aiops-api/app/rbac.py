@@ -140,7 +140,7 @@ RULES: list[tuple[tuple[str, ...] | str, str, str]] = [
     # settings and notifications
     (_MUTATE, r"/api/v1/(settings|notifications|teams)(/.*)?", "settings.edit"),
     # demo
-    (_MUTATE, r"/api/v1/(scenarios|test-requests)(/.*)?", "demo.run"),
+    (_MUTATE, r"/api/v1/(scenarios|test-requests|load-tests)(/.*)?", "demo.run"),
     # reading
     (("POST",), r"/api/v1/page-summary", "read"),
     (("GET", "HEAD"), r"/(docs|redoc|openapi\.json)(/.*)?", "read"),
