@@ -3,9 +3,16 @@ import os
 
 import httpx
 
-from . import db, repo
+from . import db, public_url, repo
 
 PUBLIC_URL = os.environ.get("PUBLIC_URL", "http://localhost:8080")
+# where people open the app: the public address (SSO_REDIRECT_BASE, with its folder) when there is one
+APP_URL = os.environ.get("SSO_REDIRECT_BASE", "")
+
+
+def page(tail: str) -> str:
+    p = public_url.parse(APP_URL)
+    return p.join(tail) if p else PUBLIC_URL.rstrip("/") + "/" + tail.lstrip("/")
 
 COLORS = {"detected": "attention", "rca_ready": "warning", "resolved": "good", "rejected": "default",
           "remediation_failed": "attention", "escalation": "attention"}
@@ -16,7 +23,7 @@ TITLES = {"detected": "Problem detected", "rca_ready": "RCA + dry run ready - ow
 
 
 def _card(inc: dict, event: str) -> dict:
-    link = f"{PUBLIC_URL}/#/problems/{inc['id']}"
+    link = page(f"#/problems/{inc['id']}")
     facts = [{"title": "Entity", "value": f"{inc['entity_type']}: {inc['entity']}"},
              {"title": "Severity", "value": inc.get("severity") or "-"},
              {"title": "Status", "value": inc.get("status") or "-"},
