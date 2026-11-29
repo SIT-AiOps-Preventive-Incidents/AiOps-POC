@@ -61,3 +61,48 @@ def test_when_nothing_looks_stopped_yet_the_busiest_app_there_is_proposed(monkey
 def test_a_check_on_an_address_we_do_not_monitor_proposes_nothing(monkeypatch):
     setup(monkeypatch)
     assert asyncio.run(agent.fixes_behind_check({**CHECK, "entry_url": "https://example.com/"})) == []
+
+
+SILENT_SERVICES = SERVICES + [{"service_name": "dohttps", "kind": "service",
+                               "instances": [{"host": "cp26pt1", "container": "dohttps"}]}]
+
+
+def test_only_apps_on_the_server_behind_the_check_count(monkeypatch):
+    setup(monkeypatch)
+    assert agent.apps_behind_check(CHECK) == [("one-esg-360", "one-esg-360"), ("metabase", "metabase")]
+    assert agent.apps_behind_check({"instrumentation": "check", "entry_url": "https://example.com/"}) == []
+
+
+class FakeRun:
+    def __init__(self):
+        self.calls = []
+
+    async def tool(self, name, **args):
+        self.calls.append((name, args))
+        if name == "findSilentServices":
+            return await agent.TOOLS[name](**args)
+        return {}
+
+
+def test_a_failing_check_never_blames_an_unrelated_app_that_went_quiet(monkeypatch):
+    """esg-prod-web (a check of the AWS site) failed. dohttps, the platform's own web server, also got quiet because
+    nobody was browsing it. Only the apps on the server behind the check may be the cause: one-esg-360 there stopped."""
+    setup(monkeypatch, stopped=("one-esg-360",))
+    monkeypatch.setattr(agent.repo, "list_services", lambda kinds=None: SILENT_SERVICES)
+    monkeypatch.setattr(agent.repo, "service", lambda n: next((s for s in SILENT_SERVICES if s["service_name"] == n), None))
+    monkeypatch.setattr(agent.db, "fsetting", lambda k: 0.05)
+    monkeypatch.setattr(agent, "placement", lambda s: (None, None))
+    monkeypatch.setattr(agent.remediation, "containers_of", lambda s: [])
+    monkeypatch.setattr(agent.remediation, "app_row", lambda s: None)
+    before = {"dohttps": 0.74, "one-esg-360": 0.07, "esg-prod-web": 0.05}
+    now = {"dohttps": 0.12, "one-esg-360": 0.0, "esg-prod-web": 0.05}
+
+    async def prom(expr):
+        src = before if "offset" in expr else now
+        return [{"metric": {"service_name": k}, "value": [0, str(v)]} for k, v in src.items()]
+    monkeypatch.setattr(agent.tm, "prom", prom)
+    facts, cands = asyncio.run(agent.play_service_error(FakeRun(), {"entity": "esg-prod-web", "kind": "error_rate"}))
+    assert facts["error_origin_service"] == "one-esg-360"
+    assert [s["service"] for s in facts["silent_services"]] == ["one-esg-360"]
+    assert cands[0] == {"type": "start_container", "params": {"service": "one-esg-360", "host": "43-211-76-142", "container": "one-esg-360"}}
+    assert all(c["params"].get("service") != "dohttps" for c in cands)
