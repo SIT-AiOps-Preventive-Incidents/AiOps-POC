@@ -1,15 +1,17 @@
 import { defineStore } from "pinia";
 import { api } from "@/lib/api";
 import { ACTIVE, CLOSED } from "@/lib/vocab";
+import { inRange } from "@/lib/incidentRange";
 import { useAppStore } from "./app";
 
 /** Incidents list + a cache of opened incidents, and the owner actions on them. */
 export const useIncidentStore = defineStore("incidents", {
-  state: () => ({ list: [], byId: {}, loaded: false }),
+  state: () => ({ list: [], byId: {}, loaded: false, range: "today" }),
   getters: {
-    needsApproval: (s) => s.list.filter((i) => i.status === "awaiting_approval"),
-    inProgress: (s) => s.list.filter((i) => ACTIVE.includes(i.status)),
-    recentlyClosed: (s) => s.list.filter((i) => CLOSED.includes(i.status)).slice(0, 30),
+    shown: (s) => s.list.filter((i) => inRange(i, s.range)),
+    needsApproval() { return this.shown.filter((i) => i.status === "awaiting_approval"); },
+    inProgress() { return this.shown.filter((i) => ACTIVE.includes(i.status)); },
+    recentlyClosed() { return this.shown.filter((i) => CLOSED.includes(i.status)).slice(0, 30); },
   },
   actions: {
     async loadList() {

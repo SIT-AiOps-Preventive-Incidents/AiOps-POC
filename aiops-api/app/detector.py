@@ -25,6 +25,8 @@ STREAK = {"suricata_alert": 1, "host_cpu": 4, "host_mem": 4, "host_disk": 4, "tr
           "container_cpu": 4, "container_mem": 4, "container_down": 4}  # checks in a row before raising; default 2
 _bands: dict[str, dict] = {}
 _streak: dict[str, dict] = {}
+_episode: dict[str, dict] = {}   # kind|entity -> {"id": the incident of this outage, "cleared_at": when it last went healthy}
+QUIET_S = 300                    # healthy this long, then the same problem again is a new incident
 LAST_RUN = {"ts": 0, "checks": 0, "error": None}
 
 # the fixed limit used while a metric has too little history to learn from
@@ -90,13 +92,29 @@ def related_incident(kind: str) -> dict | None:
     return repo.related_incident(kind, time.time() - 600)
 
 
+def same_episode(open_inc: dict | None, episode: dict | None, now: float, quiet_s: float = QUIET_S) -> bool:
+    """Is this the outage we already have an incident for? One incident per outage: still going on, or back after a
+    short flap, is the same one. Back after it was healthy for a while is a new one, even if the old one was never
+    closed. After a restart we do not know the outage, so only an incident opened in the last few minutes counts."""
+    if not open_inc:
+        return False
+    if episode and episode["id"] == open_inc["id"]:
+        return episode.get("cleared_at") is None or now - episode["cleared_at"] < quiet_s
+    return now - open_inc["detected_at"] < quiet_s
+
+
 async def raise_signal(sig: dict):
     key = f"{sig['kind']}|{sig['entity']}"
-    st = _streak.setdefault(key, {"n": 0, "first": time.time()})
+    now = time.time()
+    st = _streak.setdefault(key, {"n": 0, "first": now})
     if st["n"] == 0:
-        st["first"] = time.time()
+        st["first"] = now
     st["n"] += 1
-    if st["n"] < STREAK.get(sig["kind"], 2) or open_incident(sig["entity"], sig["kind"]):
+    if st["n"] < STREAK.get(sig["kind"], 2):
+        return
+    cur = open_incident(sig["entity"], sig["kind"])
+    if same_episode(cur, _episode.get(key), now):
+        _episode[key] = {"id": cur["id"], "cleared_at": None}
         return
     rel = related_incident(sig["kind"]) if sig["entity_type"] == "service" else None
     if rel:
@@ -112,6 +130,7 @@ async def raise_signal(sig: dict):
     title = f"{label or agent.KIND_LABEL[sig['kind']]} - {sig['entity']}"
     iid = repo.create_incident(title, sig["kind"], sev, sig["entity_type"], sig["entity"], sig,
                                started_at=st["first"] - INTERVAL)
+    _episode[key] = {"id": iid, "cleared_at": None}
     await notify.send(iid, "detected")
     if db.setting("auto_analyze") == "1":
         asyncio.create_task(_safe_analyze(iid))
@@ -126,7 +145,11 @@ async def _safe_analyze(iid: int):
 
 
 def clear(kind: str, entity: str):
-    _streak.pop(f"{kind}|{entity}", None)
+    key = f"{kind}|{entity}"
+    _streak.pop(key, None)
+    ep = _episode.get(key)
+    if ep and ep["cleared_at"] is None:
+        ep["cleared_at"] = time.time()
 
 
 SVC_METRICS = (("rps", "traffic_drop", "req/s", 2), ("error_rate", "error_rate", "ratio", 4), ("p95", "latency", "ms", 1))
