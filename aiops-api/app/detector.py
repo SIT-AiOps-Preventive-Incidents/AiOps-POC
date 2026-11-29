@@ -3,8 +3,8 @@
 Every 15 s, for every connected service and host:
   * each metric is compared with what is normal for *that* host or service at this time of day, learned from
     Prometheus history (baseline.py) - so a machine that always runs at 90% CPU is fine, and the same machine
-    dropping to 5% is not. Fixed limits from settings only apply while a metric is still being learned, and a
-    few safety limits (a nearly full disk) always apply.
+    dropping to 5% is not. There are no fixed limits: a metric is judged once it has half an hour of history,
+    and until then only a few safety limits (a nearly full disk) apply.
   * anomaly = outside the normal band for several consecutive checks (hosts wait longer than services)
   * related anomalies within 10 min are merged into one problem (like Dynatrace Davis)
   * error-rate anomalies are pinned to the version/commit where errors started
@@ -29,10 +29,6 @@ _episode: dict[str, dict] = {}   # kind|entity -> {"id": the incident of this ou
 QUIET_S = 300                    # healthy this long, then the same problem again is a new incident
 LAST_RUN = {"ts": 0, "checks": 0, "error": None}
 
-# the fixed limit used while a metric has too little history to learn from
-FALLBACK = {"cpu": "cpu_threshold", "mem": "mem_threshold", "disk": "disk_threshold",
-            "error_rate": "err_threshold", "p95": "p95_threshold_ms", "log_errors": "log_err_threshold",
-            "ccpu": "ccpu_threshold", "cmem": "cmem_threshold"}
 LOW_LABEL = {"host_cpu": "CPU unusually low", "host_mem": "Memory dropped sharply"}
 
 
@@ -64,8 +60,7 @@ def _incident_windows(key: str) -> list[tuple[float, float]]:
 async def assess(key: str, metric: str, expr: str, value: float | None) -> dict:
     """Value vs this entity's normal: {state, limit_low, limit_high, reason, band}."""
     b = await band(key, expr)
-    fb = db.fsetting(FALLBACK[metric]) if metric in FALLBACK else None
-    r = baseline.judge(metric, value, b, db.setting("sensitivity") or "normal", fb)
+    r = baseline.judge(metric, value, b, db.setting("sensitivity") or "normal")
     r["band"] = b
     return r
 

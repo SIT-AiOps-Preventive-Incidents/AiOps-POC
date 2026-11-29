@@ -112,9 +112,36 @@ def test_sensitivity_changes_the_tolerance():
     assert (lo, hi) == ("ok", "high")
 
 
-def test_while_learning_the_fixed_limit_still_protects():
-    assert judge("cpu", 95, None, fallback_limit=70)["state"] == "high"
-    assert judge("cpu", 40, None, fallback_limit=70)["state"] == "learning"
+def test_while_learning_only_the_safety_limits_raise():
+    # no fixed limit: a busy machine that was just connected is not an incident until we know its normal
+    assert judge("cpu", 95, None)["state"] == "learning"
+    assert judge("p95", 6000, None)["state"] == "learning"
+    assert judge("ccpu", 132, None)["state"] == "learning"
+    assert judge("disk", 96, None)["state"] == "high" and judge("mem", 98, None)["state"] == "high"
+    assert judge("error_rate", 0.25, None)["state"] == "high"
+
+
+def young(level, minutes, spread=2.0):
+    """A machine connected `minutes` ago: 5-minute samples since then."""
+    return [(NOW - minutes * 60 + i * 300, level + (i % 5 - 2) * spread / 2) for i in range(minutes // 5)]
+
+
+def test_a_new_machine_learns_from_its_first_half_hour():
+    assert learn(young(132, 50), now=NOW) is None                 # 50 min connected: 20 min usable, still learning
+    b = learn(young(132, 65), now=NOW)                             # 65 min: 35 min usable after leaving out the last 30
+    assert b["source"] == "first_hours" and 128 <= b["low"] <= b["high"] <= 136
+
+
+def test_its_own_busy_level_is_normal_from_then_on():
+    b = learn(young(132, 65), now=NOW)
+    assert judge("ccpu", 135, b)["state"] == "ok"
+    assert judge("p95", 2600, learn(young(2500, 65, spread=200), now=NOW))["state"] == "ok"
+
+
+def test_a_short_history_gets_a_wider_margin_than_a_long_one():
+    short = judge("cpu", 0, learn(young(60, 65, spread=10), now=NOW))
+    long = judge("cpu", 0, learn(history(60, spread=10), now=NOW))
+    assert short["limit_high"] > long["limit_high"]
 
 
 def test_time_of_day_matters():
