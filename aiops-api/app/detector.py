@@ -37,11 +37,29 @@ async def band(key: str, expr: str) -> dict | None:
     b = _bands.get(key)
     if b and time.time() - b["ts"] < REFRESH_S:
         return b["band"]
-    series = await tm.prom_range(expr, minutes=HISTORY_MIN, step=300)
-    pts = [(float(t), v) for t, v in (series[0]["points"] if series else []) if v is not None]
+    pts = await history(expr, time.time(), HISTORY_MIN)
     learned = baseline.learn(pts, exclude=_incident_windows(key))
     _bands[key] = {"band": learned, "ts": time.time()}
     return learned
+
+
+def day_pieces(end: float, minutes: int) -> list[tuple[float, float]]:
+    """The history window cut into days, oldest first."""
+    start, out = end - minutes * 60, []
+    while start < end:
+        out.append((start, min(start + 86400, end)))
+        start += 86400
+    return out
+
+
+async def history(expr: str, end: float, minutes: int, step: int = 300) -> list[tuple[float, float]]:
+    """Up to `minutes` of samples, one day per query: eight days in one query took Prometheus over its memory and
+    restarted it, and the detector then saw no history at all. A day that fails is skipped."""
+    pts = []
+    for a, b in day_pieces(end, minutes):
+        series = await tm.prom_range_at(expr, a, b, step)
+        pts += [(float(t), v) for t, v in (series[0]["points"] if series else []) if v is not None]
+    return pts
 
 
 def _incident_windows(key: str) -> list[tuple[float, float]]:
