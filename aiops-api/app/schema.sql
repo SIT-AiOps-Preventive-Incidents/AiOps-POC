@@ -183,7 +183,7 @@ CREATE TABLE IF NOT EXISTS remediation_candidates (
   incident_id  INT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE,
   rank         INT NOT NULL,                     -- 0 = recommended
   action_type  TEXT NOT NULL CHECK (action_type IN ('rollback_deployment', 'restart_service', 'restart_instance',
-                                                     'block_ip', 'manual')),
+                                                     'block_ip', 'start_container', 'manual')),
   params       JSONB NOT NULL DEFAULT '{}',
   label        TEXT NOT NULL,
   UNIQUE (incident_id, rank)
@@ -426,3 +426,7 @@ CREATE TABLE IF NOT EXISTS access_log (
   action  TEXT NOT NULL,
   detail  JSONB NOT NULL DEFAULT '{}'
 );
+
+-- start_container (a stopped container on a connected server, started by the agent there): databases made before it
+ALTER TABLE remediation_candidates DROP CONSTRAINT IF EXISTS remediation_candidates_action_type_check;
+ALTER TABLE remediation_candidates ADD CONSTRAINT remediation_candidates_action_type_check CHECK (action_type IN ('rollback_deployment', 'restart_service', 'restart_instance', 'block_ip', 'start_container', 'manual'));
