@@ -77,3 +77,16 @@ test("speed never falls back to the end-to-end time, which is mostly waiting for
   assert.equal(fix.seconds, null);
   assert.deepEqual(speedVitals(undefined).map((v) => v.seconds), [null, null]);
 });
+
+import { triedOptions } from "./insight.js";
+
+test("every fix the AI tried is listed with its dry run and the reason it failed", () => {
+  const got = triedOptions([
+    { label: "Start container one-esg-360 on aws", type: "start_container", dry_run: { ok: true, checks: [{ name: "agent on aws is reporting", ok: true }] } },
+    { label: "Restart one-esg-360", type: "restart_service", dry_run: { ok: false, checks: [{ name: "container one-esg-360 exists", ok: false, detail: "not found" }] } },
+    { label: "Manual", type: "manual", dry_run: { ok: true, checks: [] } },
+  ]);
+  assert.deepEqual(got.map((x) => [x.label, x.ok]), [["Start container one-esg-360 on aws", true], ["Restart one-esg-360", false], ["Manual", true]]);
+  assert.equal(got[1].why, "container one-esg-360 exists: not found");
+  assert.equal(got[0].why, "");
+});

@@ -5,7 +5,7 @@ import { clock } from "@/lib/format";
 import { useAuthStore } from "@/stores/auth";
 import { useIncidentStore } from "@/stores/incidents";
 import { useUiStore } from "@/stores/ui";
-import { approveLabel, consequence } from "@/lib/insight";
+import { approveLabel, consequence, triedOptions } from "@/lib/insight";
 import DryRunChecklist from "./DryRunChecklist.vue";
 
 const props = defineProps({ incident: { type: Object, required: true } });
@@ -26,6 +26,7 @@ watch(() => inc.value.id, () => { pick.value = 0; ownerOk.value = false; });
 const canApprove = computed(() => mayDecide.value && chosen.value?.dry_run?.ok && ownerOk.value);
 const ap = computed(() => inc.value.approval);
 const will = computed(() => consequence(chosen.value));
+const tried = computed(() => triedOptions(cands.value));
 
 async function decide(decision) {
   busy.value = decision;
@@ -86,13 +87,14 @@ async function decide(decision) {
         </div>
       </div>
 
-      <UiDisclosure v-if="cands.length > 1" :card="false" :title="`Other options (${cands.length - 1})`" class="mt-2">
-        <label v-for="(c, i) in cands" :key="c.id" :class="['alt', { sel: i === pick, blocked: !c.dry_run?.ok }]">
-          <input type="radio" name="cand" :checked="i === pick" :disabled="!c.dry_run?.ok" @change="pick = i">
+      <div v-if="tried.length > 1" class="tried mt-2">
+        <div class="tried__t">What the AI tried ({{ tried.length }})</div>
+        <label v-for="(c, i) in tried" :key="c.id" :class="['alt', { sel: i === pick, blocked: !c.ok }]">
+          <input type="radio" name="cand" :checked="i === pick" :disabled="!c.ok" @change="pick = i">
           <span><b>{{ c.label }}</b><span v-if="i === 0" class="small muted"> (recommended)</span>
-            <span :class="['small', 'block', c.dry_run?.ok ? 'ok' : 'bad']">{{ c.dry_run?.ok ? "Dry run passed" : "Dry run failed: " + (c.dry_run?.checks || []).filter((x) => !x.ok).map((x) => x.name).join(", ") }}</span></span>
+            <span :class="['small', 'block', c.ok ? 'ok' : 'bad']">{{ c.ok ? "Dry run passed" : `Dry run failed: ${c.why}` }}</span></span>
         </label>
-      </UiDisclosure>
+      </div>
     </template>
 
     <template v-else>
@@ -102,8 +104,16 @@ async function decide(decision) {
         <template v-if="ap.preflight"><dt>Re-checked</dt><dd :class="ap.preflight.ok ? 'ok' : 'bad'">{{ ap.preflight.ok ? "Dry run passed again before applying" : "Pre-flight failed" }}</dd></template>
         <template v-if="ap.execution"><dt>Result</dt><dd :class="ap.execution.ok ? 'ok' : 'bad'">{{ ap.execution.detail }}</dd></template>
         <template v-if="ap.execution && ap.execution.verified != null"><dt>Verified</dt><dd :class="ap.execution.verified ? 'ok' : 'bad'">{{ ap.execution.verified ? "Metrics back to normal" : "Still abnormal" }}</dd></template>
+        <template v-if="inc.status === 'remediating'"><dt>Status</dt><dd class="muted">Sent, waiting for the fix to run</dd></template>
         <template v-if="inc.status === 'verifying'"><dt>Status</dt><dd class="muted">Checking the metrics…</dd></template>
       </dl>
+      <div v-if="tried.length > 1" class="tried mt">
+        <div class="tried__t">What the AI tried ({{ tried.length }})</div>
+        <div v-for="c in tried" :key="c.id" class="alt">
+          <span><b>{{ c.label }}</b>
+            <span :class="['small', 'block', c.ok ? 'ok' : 'bad']">{{ c.ok ? "Dry run passed" : `Dry run failed: ${c.why}` }}</span></span>
+        </div>
+      </div>
     </template>
   </UiCard>
 </template>
@@ -137,6 +147,7 @@ async function decide(decision) {
 /* Reject: quiet, never competes with Approve */
 .reject { color: var(--c-text-2); }
 .reject:hover:not(:disabled) { background: var(--c-bad-bg); color: var(--c-bad-text); }
+.tried__t { font-size: var(--fs-xs); font-weight: var(--fw-semibold); color: var(--c-text-2); margin-bottom: 6px; }
 .cmt { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--c-separator); }
 /* phones: keep the decision in reach while scrolling the evidence */
 @media (max-width: 640px) { .decision { position: sticky; bottom: 0; z-index: 2; } }

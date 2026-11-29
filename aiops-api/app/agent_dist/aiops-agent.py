@@ -19,7 +19,7 @@ import sys
 import time
 import urllib.request
 
-VERSION = "1.5.1"
+VERSION = "1.6.0"
 DIR = os.path.dirname(os.path.abspath(__file__))
 CFG = json.load(open(os.path.join(DIR, "config.json")))
 HOST, OTLP, API = CFG["host"], CFG["otlp"].rstrip("/"), CFG.get("api", "").rstrip("/")
@@ -477,6 +477,39 @@ def push_log(body):
                         "body": {"stringValue": json.dumps(body)}}]}]}]})
 
 
+# ---------------- fixes approved on the web page ----------------
+ORDER_ACTIONS = ("start", "restart")
+ORDER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
+
+
+def _api(method, path, body=None):
+    req = urllib.request.Request(f"{API}{path}", method=method, data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"Content-Type": "application/json"})
+    raw = urllib.request.urlopen(req, timeout=15).read()
+    return json.loads(raw) if raw else {}
+
+
+def run_orders():
+    """Ask the platform for approved fixes and run them. Only docker start / restart of a container this machine
+    runs: the platform checks the same rule, this is the second check, on the machine itself."""
+    if not API or DARWIN:
+        return
+    orders = (_api("GET", f"/api/v1/hosts/{HOST}/orders") or {}).get("orders") or []
+    if not orders:
+        return
+    mine = set(sh(["docker", "ps", "-a", "--format", "{{.Names}}"]).split())
+    results = []
+    for o in orders:
+        act, name = o.get("action"), o.get("container") or ""
+        if act not in ORDER_ACTIONS or not ORDER_NAME.fullmatch(name) or name not in mine:
+            results.append({"id": o.get("id"), "ok": False, "output": "refused by the agent: not an allowed order"})
+            continue
+        r = subprocess.run(["docker", act, name], capture_output=True, text=True, timeout=90)
+        results.append({"id": o.get("id"), "ok": r.returncode == 0, "output": (r.stdout or r.stderr).strip()[-200:]})
+        print(f"{time.strftime('%H:%M:%S')} order {act} {name}: {'ok' if r.returncode == 0 else 'failed'}", flush=True)
+    _api("POST", f"/api/v1/hosts/{HOST}/orders", {"results": results})
+
+
 def main():
     print(f"aiops-agent {VERSION} -> {OTLP} as {HOST}", flush=True)
     tick = 0
@@ -489,6 +522,7 @@ def main():
                 push_log({"type": "top_processes", "host": HOST, "processes": top_processes()})
             if tick % 4 == 0:  # every minute: what runs here and who it talks to
                 push_inventory()
+            run_orders()     # every 15 s: a fix someone approved on the web page
         except Exception as e:  # keep running through network blips (e.g. laptop leaves the VPN)
             print(f"{time.strftime('%H:%M:%S')} push failed: {e}", file=sys.stderr, flush=True)
         tick += 1

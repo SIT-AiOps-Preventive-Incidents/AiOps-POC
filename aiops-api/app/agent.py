@@ -402,6 +402,7 @@ async def play_service_error(run: Run, sig: dict) -> tuple[dict, list]:
             cands.append({"type": "rollback_deployment", "params": {
                 "service": origin, "to_version": good["version"], "to_commit": good["commit_hash"],
                 "from_version": suspect["version"], "from_commit": suspect["commit_hash"]}})
+    cands = await remote_container_fixes(origin) + cands   # a stopped container on a connected server comes first
     cands.append({"type": "restart_service", "params": {"service": origin}})
     conf = 0.45 + (0.2 if origins else 0) + (0.25 if suspect or instance_specific or callee or silent else 0) + (0.1 if top_log else 0)
     facts["evidence_confidence"] = round(min(conf, 0.95), 2)
@@ -472,6 +473,18 @@ async def play_infra(run: Run, sig: dict) -> tuple[dict, list]:
     return facts, cands
 
 
+async def remote_container_fixes(service: str) -> list[dict]:
+    """On connected servers, the containers of `service` that stopped reporting: start them through the agent there."""
+    out = []
+    for i in (repo.service(service) or {}).get("instances") or []:
+        host, c = i.get("host"), i.get("container")
+        if not host or not c or host == PLATFORM_HOST:
+            continue
+        if await tm.prom_value(tm.container_expr(host, c, "cpu")) is None:
+            out.append({"type": "start_container", "params": {"service": service, "host": host, "container": c}})
+    return out
+
+
 async def play_workload(run: Run, sig: dict) -> tuple[dict, list]:
     """Error logs or the container of any app - including ones that send no traces."""
     svc, kind = sig["entity"], sig["kind"]
@@ -494,9 +507,11 @@ async def play_workload(run: Run, sig: dict) -> tuple[dict, list]:
                                 for d in dep.get("deployments", [])[:3]],
              "remote_host": bool(host) and host != PLATFORM_HOST}
     cands = []
+    if facts["remote_host"] and c and kind in ("container_down", "container_cpu", "container_mem"):
+        cands.append({"type": "start_container", "params": {"service": svc, "host": host, "container": c}})
     if not facts["remote_host"] and remediation.app_row(svc) and kind != "log_errors":
         cands.append({"type": "restart_service", "params": {"service": svc}})
-    cands.append({"type": "manual", "params": {}})   # connected servers are observe-only
+    cands.append({"type": "manual", "params": {}})
     facts["evidence_confidence"] = round(min(0.95, 0.5 + (0.2 if top.get("example") else 0) + (0.15 if cont else 0)
                                              + (0.1 if tr.get("error_messages") else 0)), 2)
     return facts, cands
