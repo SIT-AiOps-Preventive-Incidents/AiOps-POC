@@ -71,7 +71,7 @@ def ingest(host: str, inv: dict) -> dict:
             continue
         svc = traced_by_container.get(name)
         if svc:  # already traced: just record that it runs on this host
-            repo.ensure_instance(svc, name, host=host, container=name)
+            repo.ensure_instance(svc, f"{host}/{name}", host=host, container=name)
             found.append(svc)
             continue
         svc = _slug(name)
@@ -81,7 +81,8 @@ def ingest(host: str, inv: dict) -> dict:
             repo.create_service(svc, display_name=name, kind="process", source="discovered", language=lang, owner=owner)
         elif lang and not existing.get("language"):  # found before the agent could tell what it runs
             repo.update_service(svc, language=lang)
-        repo.ensure_instance(svc, name, host=host, container=name)
+        # one instance per server: the same container name on two servers (poc and AWS both run one-esg-360) is two
+        repo.ensure_instance(svc, f"{host}/{name}", host=host, container=name)
         found.append(svc)
 
     # ---- listening processes ----
