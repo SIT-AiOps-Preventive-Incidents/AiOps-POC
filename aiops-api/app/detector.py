@@ -15,13 +15,13 @@ import traceback
 
 import os
 
-from . import agent, baseline, db, llm, notify, repo
+from . import agent, baseline, db, llm, notify, repo, suricata
 from . import telemetry as tm
 
 INTERVAL = 15
 HISTORY_MIN = 8 * 24 * 60   # as far back as Prometheus keeps (retention 8d)
 REFRESH_S = 600             # re-learn each band every 10 minutes
-STREAK = {"host_cpu": 4, "host_mem": 4, "host_disk": 4, "traffic_drop": 4, "log_errors": 4,
+STREAK = {"suricata_alert": 1, "host_cpu": 4, "host_mem": 4, "host_disk": 4, "traffic_drop": 4, "log_errors": 4,
           "container_cpu": 4, "container_mem": 4, "container_down": 4}  # checks in a row before raising; default 2
 _bands: dict[str, dict] = {}
 _streak: dict[str, dict] = {}
@@ -193,7 +193,13 @@ async def check_workload(s: dict) -> list[dict]:
         if not host or not c or not await tm.container_count(host):
             continue  # this server sends no container data right now (no Docker, collector off, agent away)
         cpu = await tm.prom_value(tm.container_expr(host, c, "cpu"))
-        if cpu is None:   # the server reports its other containers but not this one: it is not running
+        if cpu is None:
+            # A local container can still be running when its CPU metric disappears.
+            if _is_platform_host(host):
+                info = await tm.container_info(c)
+                if info and info.get("status") == "running":
+                    clear("container_down", svc)
+                    continue
             out.append({"kind": "container_down", "entity_type": "service", "entity": svc, "value": 1, "threshold": 0,
                         "baseline": 0, "unit": "down", "host": host, "container": c})
             continue
@@ -260,6 +266,16 @@ async def check_security() -> list[dict]:
     return []
 
 
+async def check_main_sensor() -> list[dict]:
+    kind, entity = "suricata_alert", "aiops-api"
+    alerts = await suricata.main_alerts()
+    if not alerts or repo.incident_detected_since(kind, entity, alerts[0]["ts"]):
+        clear(kind, entity)
+        return []
+    return [{"kind": kind, "entity_type": "service", "entity": entity, "value": len(alerts),
+             "threshold": 1, "unit": "IDS alerts", "suricata_alerts": alerts}]
+
+
 async def tick():
     sigs = []
     for a in repo.list_services(("service", "network", "process")):
@@ -269,6 +285,7 @@ async def tick():
     for h in repo.list_hosts():
         sigs += await check_host(h["name"])
     sigs += await check_security()
+    sigs += await check_main_sensor()
     # Raise the strongest first: furthest beyond its limit (a drop counts by how far below it fell).
     def strength(s):
         if not s["threshold"]:
@@ -309,6 +326,8 @@ async def is_healthy(inc: dict) -> bool:
     if kind == "traffic_drop":
         v = await tm.prom_value(tm.svc_expr(ent, "rps")) or 0.0
         return (await assess(f"rps|{ent}", "rps", tm.svc_expr(ent, "rps", "5m"), v))["state"] != "low"
+    if kind == "suricata_alert":
+        return bool(await suricata.events("main", "stats", 2, 1)) and not await suricata.main_alerts()
     if kind == "auth_bruteforce":
         n = await tm.loki_count('sum(count_over_time({service_name="frontend"} |= "failed login" [1m]))')
         return n <= db.fsetting("auth_fail_per_min")

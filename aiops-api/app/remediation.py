@@ -56,6 +56,8 @@ def containers_of(service: str) -> list[str]:
 
 
 def owner_of(service: str | None = None, host: str | None = None, kind: str = "") -> str:
+    if kind == "suricata_alert":
+        return "team-security"
     if kind == "auth_bruteforce":
         r = repo.service("edge-firewall")
         return (r or {}).get("owner") or "team-security"

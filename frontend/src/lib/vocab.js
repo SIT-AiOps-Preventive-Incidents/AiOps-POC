@@ -22,6 +22,7 @@ export const INCIDENT_KIND = {
   host_disk: { glyph: "inc_disk", icon: "hard_drive", color: "var(--c-chart-4)", label: "Low disk space" },
   host_down: { glyph: "inc_hostdown", icon: "server", color: "var(--c-bad)", label: "Host unavailable" },
   auth_bruteforce: { glyph: "inc_auth", icon: "shield", color: "var(--c-chart-5)", label: "Password attack" },
+  suricata_alert: { glyph: "inc_auth", icon: "shield", color: "var(--c-chart-5)", label: "Suricata login alert" },
   log_errors: { glyph: "inc_logs", icon: "list", color: "var(--c-bad)", label: "Error logs increase" },
   container_cpu: { glyph: "inc_ctr_cpu", icon: "cube", color: "var(--c-chart-4)", label: "Container CPU saturation" },
   container_mem: { glyph: "inc_ctr_mem", icon: "cube", color: "var(--c-chart-4)", label: "Container memory saturation" },

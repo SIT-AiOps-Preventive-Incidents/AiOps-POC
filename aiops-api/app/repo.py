@@ -258,6 +258,11 @@ def related_incident(kind: str, since: float) -> dict | None:
                   (kind, list(CLOSED), T(since)))
 
 
+def incident_detected_since(kind: str, entity: str, ts: float) -> bool:
+    return bool(db.val("SELECT 1 FROM incidents WHERE kind=%s AND entity_name=%s AND detected_at >= %s LIMIT 1",
+                       (kind, entity, T(ts))))
+
+
 def add_affected(iid: int, service_name: str):
     sid = db.val("SELECT id FROM services WHERE service_name=%s", (service_name,))
     if sid:

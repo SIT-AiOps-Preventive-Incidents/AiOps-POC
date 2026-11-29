@@ -25,7 +25,7 @@ class PageSummaryIn(BaseModel):
         "test_playing", "test_error", "connecting", "connection_failed", "waiting_for_data", "sending_data",
         "check_successful", "check_failed", "discovery_requested", "demo_starting", "auto_investigation_on",
         "auto_investigation_off", "issue_error_rate", "issue_latency", "issue_host_cpu", "issue_host_mem",
-        "issue_host_disk", "issue_host_down", "issue_auth_bruteforce", "issue_log_errors", "issue_container_cpu",
+        "issue_host_disk", "issue_host_down", "issue_auth_bruteforce", "issue_suricata_alert", "issue_log_errors", "issue_container_cpu",
         "issue_container_mem", "issue_container_down",
     ], Annotated[int, Field(strict=True, ge=0, le=2**53 - 1)]] = Field(max_length=16)
 

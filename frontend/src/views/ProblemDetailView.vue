@@ -61,6 +61,7 @@ const fmtUnit = (v, u) => (v == null ? "-" : u === "ratio" ? `${(v * 100).toFixe
 const trigger = computed(() => {
   const s = inc.value?.signal;
   if (!s || s.value == null) return null;
+  if (s.kind === "suricata_alert") return `Suricata recorded ${s.value} login alert${s.value === 1 ? "" : "s"}.`;
   const name = METRIC[s.kind] || s.kind;
   const now = fmtUnit(s.value, s.unit);
   if (s.normal_low != null) {
@@ -117,9 +118,11 @@ usePageFacts(() => inc.value ? {
                 {{ conf.label }} <span class="conf__n">{{ Math.round((inc.confidence || 0) * 100) }}%</span></span>
               <span class="conf__advice">{{ conf.advice }}</span>
             </div>
-            <p v-if="!inc.llm_ok" class="small unconf">Could not confirm with the model: this summary was assembled from the evidence below.</p>
+            <p v-if="inc.llm_model === 'suricata-rule'" class="small dim">This analysis uses the Suricata rule match below.</p>
+            <p v-else-if="!inc.llm_ok" class="small unconf">Could not confirm with the model: this summary was assembled from the evidence below.</p>
             <p class="muted summary">{{ inc.summary }}</p>
-            <p class="small dim">{{ inc.path === "known" ? "Matched a known problem from runbook memory" : `Written by ${inc.llm_model || "AI"}` }}, analysis took {{ dur((inc.analysis_ms || 0) / 1000) }}</p>
+            <p class="small dim">{{ inc.path === "known" ? "Matched a known problem from runbook memory"
+              : inc.llm_model === "suricata-rule" ? "Suricata rule match" : `Written by ${inc.llm_model || "AI"}` }}, analysis took {{ dur((inc.analysis_ms || 0) / 1000) }}</p>
           </template>
           <UiWait v-else title="The AI is reading metrics, traces and logs…" />
         </UiCard>

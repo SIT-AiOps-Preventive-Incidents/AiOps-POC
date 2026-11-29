@@ -14,12 +14,12 @@ export function confidenceLevel(c, { llmOk = true } = {}) {
 
 // Which data an evidence line came from, so each claim is tied to a source.
 const SOURCES = [
-  ["Suricata", /^Suricata\b/i],
+  ["Suricata", /^Suricata (?:saw|recorded|matched|checkout sensor reports)\b/i],
   ["Traces", /\btraces?\b|\bspans?\b/i],
   ["Logs", /\blogs?\b|exception|traceback/i],
   ["Deploys", /\bdeploy(ment|ed)?s?\b|\brollback\b/i],
   ["Network", /\blink\b|\binterface\b|\bbgp\b|\bswitch\b|\brouter\b/i],
-  ["Metrics", /%|\brate\b|\blatency\b|\bp95\b|\bcpu\b|\bmemory\b|\bdisk\b|req\/s/i],
+  ["Metrics", /stopped reporting while the server|%|\brate\b|\blatency\b|\bp95\b|\bcpu\b|\bmemory\b|\bdisk\b|req\/s/i],
 ];
 export function evidenceSource(text) {
   const hit = SOURCES.find(([, re]) => re.test(text || ""));
