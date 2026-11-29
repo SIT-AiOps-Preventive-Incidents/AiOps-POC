@@ -91,6 +91,8 @@ export const api = {
     job: (id) => get(`/connect/ssh/jobs/${id}`), links: () => get("/connect/ssh/links") },
   checks: { create: (body) => post("/checks", body), recent: (name) => get(`/checks/${enc(name)}`) },
   scenarios: { list: () => get("/scenarios"), run: (id) => post(`/scenarios/${id}/runs`) },
+  loadTests: { list: () => get("/load-tests"), get: (id) => get(`/load-tests/${id}`), start: (body) => post("/load-tests", body),
+    stop: (id) => post(`/load-tests/${id}/stop`) },
   cloud: {
     providers: () => get("/cloud/providers"),
     accounts: () => get("/cloud/accounts"),
