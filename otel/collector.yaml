@@ -91,11 +91,11 @@ exporters:
   prometheus:
     endpoint: 0.0.0.0:8889
   # Metrics pushed by agents (host agent, app SDK metrics): keep resource attributes such as host.name
-  # as labels, and drop a series 90 s after its sender goes quiet so "offline" is detectable.
+  # as labels, and drop a series 45 s after its sender goes quiet so "offline" is detectable.
   prometheus/push:
     endpoint: 0.0.0.0:8890
     resource_to_telemetry_conversion: {enabled: true}
-    metric_expiration: 90s
+    metric_expiration: 45s   # three missed host reports (every 15 s); a stopped container vanishes after this
   otlp/tempo:
     endpoint: tempo:4317
     tls: {insecure: true}

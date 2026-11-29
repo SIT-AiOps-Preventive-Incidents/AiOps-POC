@@ -65,3 +65,23 @@ def test_findings_explain_a_stopped_container_and_its_logs():
 def test_every_new_signal_has_a_skill_and_a_label():
     for k in ("log_errors", "container_cpu", "container_mem", "container_down"):
         assert agent.rule_skill(k) == "workload-analysis" and k in agent.KIND_LABEL
+
+
+# ------------------------------------------------------------------ a stopped container is seen in about a minute
+# Container numbers go through the platform collector's prometheus/push exporter, which keeps showing the last value
+# for metric_expiration after a container stops. 90 s of that, 30 s between reports and 4 checks in a row made a
+# stopped container take about 3 minutes to raise. Now: reports every 10 s, forgotten after 45 s, 2 checks.
+def test_two_checks_in_a_row_raise_a_stopped_container():
+    assert detector.STREAK["container_down"] == 2
+
+
+def test_container_numbers_are_sent_every_10_seconds():
+    from app import collector
+    assert '"collection_interval": "10s"' in collector.config("h", [{"name": "a", "image": "nginx", "ports": ""}])
+
+
+def test_the_platform_forgets_a_stopped_containers_numbers_within_45_seconds():
+    import re
+    text = open(os.path.join(os.path.dirname(__file__), "..", "..", "otel", "collector.yaml")).read()
+    push = text[text.index("prometheus/push:"):]
+    assert int(re.search(r"metric_expiration:\s*(\d+)s", push).group(1)) <= 45

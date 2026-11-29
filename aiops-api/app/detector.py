@@ -22,7 +22,7 @@ INTERVAL = 15
 HISTORY_MIN = 8 * 24 * 60   # as far back as Prometheus keeps (retention 8d)
 REFRESH_S = 600             # re-learn each band every 10 minutes
 STREAK = {"suricata_alert": 1, "host_cpu": 4, "host_mem": 4, "host_disk": 4, "traffic_drop": 4, "log_errors": 4,
-          "container_cpu": 4, "container_mem": 4, "container_down": 4}  # checks in a row before raising; default 2
+          "container_cpu": 4, "container_mem": 4, "container_down": 2}  # checks in a row before raising; default 2
 _bands: dict[str, dict] = {}
 _streak: dict[str, dict] = {}
 _episode: dict[str, dict] = {}   # kind|entity -> {"id": the incident of this outage, "cleared_at": when it last went healthy}
